@@ -1,0 +1,19 @@
+/* Frites Atelier site.css v0.1: alleen wat Webflow niet zelf kan. Bron: site.css in WEAREBORING/frites-atelier. */
+
+/* Vloeiende root-fontgrootte: 1rem = 16px op het ontwerpformaat (1440 x 900) en daaronder. Groter alleen als het scherm
+   zowel breder als hoger is, tot 18px; zo past een sectie ook op een breed maar laag scherm.
+   1.1111vw = 16 / 1440 * 100 en 1.7778vh = 16 / 900 * 100: bij een ander ontwerpformaat 1600 / breedte en 1600 / hoogte. */
+html { font-size: clamp(1rem, min(1.1111vw, 1.7778vh), 1.125rem); }
+
+/* Rich text: geen marge boven het eerste en onder het laatste element */
+.w-richtext > :first-child { margin-top: 0; }
+.w-richtext > :last-child { margin-bottom: 0; }
+
+/* Toegankelijkheid: zichtbare focus voor toetsenbordgebruikers. Eén regel voor alle elementen; Webflow kan dit alleen per class */
+:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+
+/* Smooth scroll (Lenis, gestart door site.js op data-f-lenis): de stijl die Lenis nodig heeft; zonder Lenis doet dit niets */
+html.lenis, html.lenis body { height: auto; }
+.lenis.lenis-smooth { scroll-behavior: auto !important; }
+.lenis.lenis-smooth iframe { pointer-events: none; }
+.lenis.lenis-stopped { overflow: clip; }
