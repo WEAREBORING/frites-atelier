@@ -1,4 +1,4 @@
-/* Frites Atelier wholesale.js v1.2.0: flow van de sample box op wholesale-nieuw (kaart, stappen, partners, verborgen velden).
+/* Frites Atelier wholesale.js v1.3.0: flow van de sample box op wholesale-nieuw (kaart, stappen, partners, verborgen velden).
    Bron: wholesale/wholesale.js in WEAREBORING/frites-atelier; world.svg staat ernaast. Leest alleen data-f-*-attributen,
    geen classnamen. Uitleg per hook: docs/code.md in de projectmap. */
 (function () {
@@ -55,7 +55,6 @@
     var list = $('[data-f-partners]', flow);
     var select = $('[data-f-country-select]', flow);
     var postcode = $('[data-f-postcode]', flow);
-    var logo = $('[data-f-mapbox-logo]');
     var orderBox = $('[data-f-sent="partner"] [data-f-order]', flow);
     var state = { step: 1, route: 'partner', country: null, postcode: '', partner: null, busy: false };
 
@@ -88,7 +87,6 @@
       .map(function (k) { return k + '=' + q.get(k); }).join('; ');
     setValue(formA, 'source', source);
     setValue(formB, 'source', source);
-    if (logo) logo.hidden = !MAPBOX_TOKEN;
 
     /* 2. Landselect: landen op naam, waarde = naam, ?country=NL kiest vooraf */
     if (select) {
@@ -218,9 +216,9 @@
       if (window.ScrollTrigger) window.ScrollTrigger.refresh();
     }
 
-    /* 5 en 6. Next: partners van het land filteren en sorteren (Mapbox alleen met sleutel en logo), of formulier B */
+    /* 5 en 6. Next: partners van het land filteren en sorteren (Mapbox alleen met sleutel; zonder logo op verzoek van de gebruiker, beslissing 19), of formulier B */
     function geocode(iso, text) {
-      if (!MAPBOX_TOKEN || !logo || !text) return Promise.resolve(null);
+      if (!MAPBOX_TOKEN || !text) return Promise.resolve(null);
       var url = 'https://api.mapbox.com/search/geocode/v6/forward?q=' + encodeURIComponent(text.replace(/;/g, ' ')) + '&country=' + iso.toLowerCase() +
         '&types=postcode,place&limit=1&permanent=false&access_token=' + MAPBOX_TOKEN; // q mag geen puntkomma bevatten
       return fetch(url, { signal: window.AbortSignal && AbortSignal.timeout ? AbortSignal.timeout(5000) : undefined })
