@@ -1,10 +1,10 @@
-/* Frites Atelier wholesale.js v1.0.0: flow van de sample box op wholesale-nieuw (kaart, stappen, partners, verborgen velden).
+/* Frites Atelier wholesale.js v1.1.0: flow van de sample box op wholesale-nieuw (kaart, stappen, partners, verborgen velden).
    Bron: wholesale/wholesale.js in WEAREBORING/frites-atelier; world.svg staat ernaast. Leest alleen data-f-*-attributen,
    geen classnamen. Uitleg per hook: docs/code.md in de projectmap. */
 (function () {
   // Publieke Mapbox-sleutel (pk., beslissing 11). Leeg: geen geocoding, partners op Order.
   var MAPBOX_TOKEN = '';
-  var NAV = 96; // vaste nav, 6em
+  var SVG_NS = 'http://www.w3.org/2000/svg';
   var SCRIPT = document.currentScript && document.currentScript.src;
   var MAP_URL = SCRIPT ? SCRIPT.replace(/[^/?#]*([?#].*)?$/, 'world.svg') : '';
   var reduce = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -17,6 +17,8 @@
   function setText(sel, text, root) { $$(sel, root).forEach(function (el) { el.textContent = text; }); }
   function setValue(form, name, value) { if (form) $$('[data-f-hidden="' + name + '"]', form).forEach(function (i) { i.value = value; }); }
   function the(name) { return (THE.test(name) ? 'the ' : '') + name; }
+  // Vaste nav is 6em hoog; plus 24 px lucht boven de stappenbalk
+  function navOffset() { return parseFloat(getComputedStyle(document.body).fontSize) * 6 + 24; }
   function getLenis() {
     /* global lenis */
     return (typeof lenis !== 'undefined' && lenis) || window.lenis || null;
@@ -30,12 +32,19 @@
   function init() {
     var flow = $('[data-f-flow]');
     if (!flow) return;
-    // Webflow-classes zetten display op de stappen; zonder deze regel werkt het hidden-attribuut daar niet
+    flow.removeAttribute('data-f-fallback'); // het script kwam toch nog, na de terugval van 4 s in de footer-code
+    // Webflow-classes zetten display op de stappen; zonder deze regel werkt het hidden-attribuut daar niet.
+    // Geen scroll anchoring: de introtekst verdwijnt boven beeld en Chrome schoof de pagina dan 72 px mee tijdens het scrollen.
+    // Geen focusrand op de kop die het script focust (geen knop; de schermlezer leest hem wel voor)
     var css = document.createElement('style');
-    css.textContent = '[data-f-flow] [hidden]{display:none!important}';
+    css.textContent = '[data-f-flow] [hidden],[data-f-flow-intro][hidden]{display:none!important}html{overflow-anchor:none}' +
+      '[data-f-flow] h3[tabindex="-1"]:focus{outline:none}';
     document.head.appendChild(css);
 
     var section = flow.closest('section') || flow;
+    var bar = $('[data-f-stepper]') || section;
+    var intro = $('[data-f-flow-intro]');
+    var legend = $('[data-f-legend]', flow);
     var formA = $('[data-f-form="partner"]', flow);
     var formB = $('[data-f-form="sales"]', flow);
     var noPartner = $('[data-f-no-partner]', flow);
@@ -51,7 +60,7 @@
 
     /* 1. Gegevens uit de verborgen CMS-lijsten */
     var countries = $$('[data-f-countries] [data-f-country]').map(function (el) {
-      return { name: attr(el, 'data-f-name'), iso: attr(el, 'data-f-iso').toUpperCase(), sales: attr(el, 'data-f-sales-email') };
+      return { name: attr(el, 'data-f-name'), iso: attr(el, 'data-f-iso').toUpperCase() };
     }).filter(function (c) { return c.name && c.iso; }).sort(function (a, b) { return a.name.localeCompare(b.name); });
     var byIso = {};
     countries.forEach(function (c) { byIso[c.iso] = c; });
@@ -60,11 +69,17 @@
       var order = parseFloat(attr(el, 'data-f-order'));
       return {
         el: el, name: attr(el, 'data-f-name'), iso: attr(el, 'data-f-iso').toUpperCase(), city: attr(el, 'data-f-city'),
-        coords: ll.length === 2 && !isNaN(ll[0]) && !isNaN(ll[1]) ? ll : null, lead: attr(el, 'data-f-lead-email'),
+        coords: ll.length === 2 && !isNaN(ll[0]) && !isNaN(ll[1]) ? ll : null, slug: attr(el, 'data-f-slug'),
         url: attr(el, 'data-f-order-url'), order: isNaN(order) ? Infinity : order, km: null
       };
     });
     function count(iso) { return partners.filter(function (p) { return p.iso === iso; }).length; }
+    // Legenda: aantal landen uit de CMS ("country" bij 1; het woord staat in het element erna)
+    $$('[data-f-country-count]', flow).forEach(function (el) {
+      el.textContent = countries.length;
+      var word = el.nextSibling;
+      if (countries.length === 1 && word) word.textContent = word.textContent.replace('countries', 'country');
+    });
 
     /* 9. Bron: ?source= of ?ref=, anders de utm-parameters samen */
     var q = new URLSearchParams(location.search);
@@ -94,10 +109,20 @@
     var box = $('[data-f-map]', flow), svg = null, tip = null;
     if (box && MAP_URL) {
       fetch(MAP_URL).then(function (r) { return r.ok ? r.text() : ''; }).then(function (text) {
-        if (!/^\s*<svg/.test(text)) return; // lukt laden niet: het vlak blijft leeg, de select werkt
+        if (!/^\s*<svg/.test(text)) return noMap();
         box.innerHTML = text;
         svg = $('svg', box);
-        countries.forEach(function (c) { $$('[data-iso="' + c.iso + '"]', svg).forEach(function (el) { el.setAttribute('data-f-available', ''); }); });
+        countries.forEach(function (c) {
+          var els = $$('[data-iso="' + c.iso + '"]', svg);
+          els.forEach(function (el) { el.setAttribute('data-f-available', ''); });
+          // Klein land (kleiner dan 16 x 16): onzichtbaar rondje erbovenop als groter raakvlak voor klik en hover
+          var b = els[0] && els[0].getBBox();
+          if (!b || b.width >= 16 || b.height >= 16) return;
+          var hit = document.createElementNS(SVG_NS, 'circle');
+          [['cx', b.x + b.width / 2], ['cy', b.y + b.height / 2], ['r', 10], ['data-iso', c.iso], ['data-f-available', ''], ['style', 'fill:transparent;stroke:none']]
+            .forEach(function (a) { hit.setAttribute(a[0], a[1]); });
+          svg.appendChild(hit);
+        });
         if (getComputedStyle(box).position === 'static') box.style.position = 'relative';
         tip = document.createElement('div');
         tip.setAttribute('aria-hidden', 'true');
@@ -115,8 +140,10 @@
         svg.addEventListener('pointerleave', function () { showTip(selected()); });
         window.addEventListener('resize', function () { if (state.step === 1) showTip(selected()); });
         paint();
-      }).catch(function () {});
+      }).catch(noMap);
     }
+    // Kaart laadt niet: kaartvlak en legenda weg, de select werkt gewoon
+    function noMap() { box.hidden = true; if (legend) legend.hidden = true; }
     function selected() { return svg && $('[data-f-selected]', svg); }
     function paint() {
       if (!svg) return;
@@ -151,24 +178,40 @@
       items.forEach(function (it, i) {
         var n = +it.getAttribute('data-f-stepper-item');
         it.setAttribute('data-f-state', n < active ? 'done' : n === active ? 'active' : 'todo');
+        if (n === active) it.setAttribute('aria-current', 'step');
+        else it.removeAttribute('aria-current');
         if (captions[i]) captions[i].el.textContent = (n < active && summary(n)) || captions[i].text;
       });
     }
-    function toSection() {
-      var l = getLenis();
-      if (l && l.scrollTo) l.scrollTo(section, { offset: -NAV, immediate: reduce.matches });
-      else window.scrollTo({ top: section.getBoundingClientRect().top + window.pageYOffset - NAV, behavior: reduce.matches ? 'auto' : 'smooth' });
+    // Naar de stappenbalk, net onder de nav (niet naar de sectierand)
+    function toTop() {
+      // Doel in pixels uit de echte scrollpositie: Lenis kan achterlopen als de pagina net native scrolde
+      var l = getLenis(), y = bar.getBoundingClientRect().top + window.pageYOffset - navOffset();
+      if (l && l.scrollTo) l.scrollTo(y, { immediate: reduce.matches });
+      else window.scrollTo({ top: y, behavior: reduce.matches ? 'auto' : 'smooth' });
+    }
+    // Focus op de kop van de nieuwe stap, zodat een schermlezer de wissel meldt (Lenis scrolt zelf)
+    function focusHead(root) {
+      var h = root && $('h3', root);
+      if (!h) return;
+      h.setAttribute('tabindex', '-1');
+      h.focus({ preventScroll: true });
     }
     function show(n, first) {
       state.step = n;
       steps.forEach(function (s) { s.hidden = +s.getAttribute('data-f-step') !== n; });
       var b = n === 2 && state.route === 'sales';
       if (noPartner) noPartner.hidden = !b;
+      if (intro) intro.hidden = n > 1;
       stepper(n);
       if (n === 1) paint();
       if (first) return;
-      toSection();
+      toTop();
       var fresh = [$('[data-f-step="' + n + '"]', flow), b && noPartner].filter(Boolean);
+      focusHead(fresh[0]);
+      // Dubbelklik: de tweede klik (ongeveer 300 ms) valt niet in de nieuwe stap
+      fresh.forEach(function (el) { el.style.pointerEvents = 'none'; });
+      setTimeout(function () { fresh.forEach(function (el) { el.style.pointerEvents = ''; }); }, 300);
       if (window.gsap && !reduce.matches) window.gsap.fromTo(fresh, { opacity: 0, y: 16 }, { opacity: 1, y: 0, duration: 0.5, ease: 'power2.out', clearProps: 'opacity,transform' });
       // De knop-reveal van de site (ScrollTrigger) rekent met de nieuwe stap
       if (window.ScrollTrigger) window.ScrollTrigger.refresh();
@@ -210,12 +253,12 @@
         setText('[data-f-partners-intro]', n
           ? n + (n === 1 ? ' partner' : ' partners') + ' in ' + the(c.name) + (near ? ', nearest first' : '') + '. Choose one and they send you a sample box.'
           : 'We do not have a partner in ' + the(c.name) + ' yet. Our own sales team will help you instead.', flow);
-        if (list) list.hidden = !n;
+        if (list) list.parentElement.hidden = !n; // de .w-dyn-list om de lijst, anders blijft er een lege plek met gap
         if (foot) foot.hidden = !n;
         if (!n) {
           setValue(formB, 'country', c.name);
           setValue(formB, 'postcode', state.postcode);
-          setValue(formB, 'lead-email', c.sales);
+          setValue(formB, 'country-code', c.iso); // Make zoekt het salesadres op in de CMS
           setValue(formB, 'source', source);
         }
         state.busy = false;
@@ -231,17 +274,32 @@
       setText('[data-f-summary-field="city"]', p.city + km, flow);
       setText('[data-f-partner-name]', p.name, flow);
       setValue(formA, 'partner', p.name);
-      setValue(formA, 'lead-email', p.lead);
+      setValue(formA, 'partner-id', p.slug); // Make zoekt het lead-adres op in de CMS
       setValue(formA, 'source', source);
       if (orderBox) {
         var a = $('a', orderBox);
         orderBox.hidden = !p.url;
-        if (a && p.url) { a.href = p.url; a.target = '_blank'; a.rel = 'noopener'; }
+        if (a && p.url) {
+          a.href = p.url; a.target = '_blank'; a.rel = 'noopener';
+          a.setAttribute('aria-label', 'Order directly from ' + p.name + ' (opens in a new tab)');
+        }
       }
       show(3);
     }
 
-    /* Knoppen zijn links "#" in een div met de hook: luister op de div en houd de standaardactie tegen */
+    /* Knoppen zijn links "#" in een div met de hook: role button, Spatie en Enter, partnernaam in de kiesknop */
+    $$('[data-f-next] a, [data-f-choose] a, [data-f-back] a', flow).forEach(function (a) { a.setAttribute('role', 'button'); });
+    partners.forEach(function (p) {
+      var a = $('[data-f-choose] a', p.el);
+      if (a) a.setAttribute('aria-label', 'Request a sample box from ' + p.name);
+    });
+    flow.addEventListener('keydown', function (e) {
+      var a = (e.key === ' ' || e.key === 'Enter') && e.target.closest && e.target.closest('a[role="button"]');
+      if (!a) return;
+      e.preventDefault(); // Spatie scrolt anders de pagina
+      a.click();
+    });
+    // Luister op de div en houd de standaardactie tegen
     flow.addEventListener('click', function (e) {
       var t = e.target;
       if (orderBox && orderBox.contains(t)) { if (!state.partner || !state.partner.url) e.preventDefault(); return; }
@@ -270,14 +328,18 @@
       }, true);
     }
 
-    /* 11. Na versturen: Webflow toont [data-f-sent]; stappenbalk op 4, scrollen naar de sectie */
+    /* 11. Na versturen: Webflow toont [data-f-sent]; stappenbalk op 4, scrollen naar de stappenbalk */
     $$('[data-f-sent]', flow).forEach(function (done) {
       new MutationObserver(function () {
         if (!done.style.display || done.style.display === 'none' || state.step === 4) return;
         steps.forEach(function (s) { s.hidden = true; });
         state.step = 4;
+        if (intro) intro.hidden = true;
+        // Route B: geen marge boven het bedankpaneel (CSS - Wholesale)
+        if (noPartner && noPartner.contains(done)) noPartner.setAttribute('data-f-state', 'sent');
         stepper(4);
-        toSection();
+        toTop();
+        focusHead(done);
       }).observe(done, { attributes: true, attributeFilter: ['style'] });
     });
 
