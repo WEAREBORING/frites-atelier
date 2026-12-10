@@ -1,9 +1,10 @@
-/* Frites Atelier wholesale.js v1.1.0: flow van de sample box op wholesale-nieuw (kaart, stappen, partners, verborgen velden).
+/* Frites Atelier wholesale.js v1.2.0: flow van de sample box op wholesale-nieuw (kaart, stappen, partners, verborgen velden).
    Bron: wholesale/wholesale.js in WEAREBORING/frites-atelier; world.svg staat ernaast. Leest alleen data-f-*-attributen,
    geen classnamen. Uitleg per hook: docs/code.md in de projectmap. */
 (function () {
-  // Publieke Mapbox-sleutel (pk., beslissing 11). Leeg: geen geocoding, partners op Order.
-  var MAPBOX_TOKEN = '';
+  // Publieke Mapbox-sleutel (pk., beslissing 11) uit data-mapbox-token op de script-tag in Webflow, zodat hij niet in git staat
+  // en zonder release te wisselen is. Leeg: geen geocoding, partners op Order.
+  var MAPBOX_TOKEN = (document.currentScript && document.currentScript.getAttribute('data-mapbox-token')) || '';
   var SVG_NS = 'http://www.w3.org/2000/svg';
   var SCRIPT = document.currentScript && document.currentScript.src;
   var MAP_URL = SCRIPT ? SCRIPT.replace(/[^/?#]*([?#].*)?$/, 'world.svg') : '';
