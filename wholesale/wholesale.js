@@ -1,4 +1,4 @@
-/* Frites Atelier wholesale.js v1.5.0: flow van de sample box op wholesale-nieuw (kaart, stappen, partners, verborgen velden).
+/* Frites Atelier wholesale.js v1.6.0: flow van de sample box op wholesale-nieuw (kaart, stappen, partners, verborgen velden).
    Bron: wholesale/wholesale.js in WEAREBORING/frites-atelier; world.svg staat ernaast. Leest alleen data-f-*-attributen,
    geen classnamen. Uitleg per hook: docs/code.md in de projectmap. */
 (function () {
@@ -116,6 +116,7 @@
 
     /* 3. Kaart: world.svg naast dit script, landen uit de CMS beschikbaar, gekozen land goud, tooltip boven het land,
        inzoomen op het gekozen land zodat de buren groot genoeg zijn om aan te klikken */
+    var MAX_IN = 40; // smalste uitsnede in svg-eenheden (maximaal inzoomen met wiel of knijpen)
     var box = $('[data-f-map]', flow), svg = null, tip = null, shown = null, out = null, dots = [], world = null, view = null, target = null, anim = 0;
     if (box && MAP_URL) {
       fetch(MAP_URL).then(function (r) { return r.ok ? r.text() : ''; }).then(function (text) {
@@ -155,31 +156,60 @@
           if (select) select.focus({ preventScroll: true }); // de knop verdwijnt; focus niet naar de body
         });
         box.appendChild(out);
-        // Slepen als de kaart ingezoomd is (muis, pen, vinger): pas na 5 px, en een sleep kiest geen land
-        var drag = null, dragged = false;
+        // Ingezoomd slepen (muis, pen, één vinger): pas na 5 px, en een sleep kiest geen land
+        var drag = null, dragged = false, pinch = null;
         svg.addEventListener('pointerdown', function (e) {
           dragged = false;
-          if (out.hidden || e.button) return;
+          if (out.hidden || e.button || pinch) return;
           drag = { id: e.pointerId, x: e.clientX, y: e.clientY, v: view, k: view[2] / svg.getBoundingClientRect().width };
         });
         svg.addEventListener('pointermove', function (e) {
-          if (!drag || e.pointerId !== drag.id) return;
+          if (!drag || pinch || e.pointerId !== drag.id) return;
           var dx = e.clientX - drag.x, dy = e.clientY - drag.y, v = drag.v;
           if (!dragged && Math.abs(dx) + Math.abs(dy) < 5) return;
           if (!dragged) {
             dragged = true;
-            cancelAnimationFrame(anim);
             svg.setPointerCapture(e.pointerId);
             box.setAttribute('data-f-dragging', '');
           }
-          // Binnen de wereld blijven; is de uitsnede hoger dan de wereld, dan alleen opzij
-          var x = Math.min(Math.max(v[0] - dx * drag.k, world[0]), world[0] + world[2] - v[2]);
-          var y = v[3] > world[3] ? v[1] : Math.min(Math.max(v[1] - dy * drag.k, world[1]), world[1] + world[3] - v[3]);
-          setView([x, y, v[2], v[3]]);
+          place([v[0] - dx * drag.k, v[1] - dy * drag.k, v[2], v[3]]);
         });
         ['pointerup', 'pointercancel'].forEach(function (t) {
           svg.addEventListener(t, function () { drag = null; box.removeAttribute('data-f-dragging'); });
         });
+        // Scrollwiel (en knijpen op een trackpad: wiel met ctrl) zoomt rond de muis. Op de grens (hele wereld of maximaal
+        // ingezoomd) gaat het wiel door naar de pagina, zodat je niet vast komt te zitten.
+        svg.addEventListener('wheel', function (e) {
+          var d = e.deltaY * (e.deltaMode ? 16 : 1), w = Math.min(world[2], Math.max(MAX_IN, view[2] * Math.exp(d * (e.ctrlKey ? 0.01 : 0.002))));
+          if (!d || Math.abs(w - view[2]) < 0.01) return;
+          e.preventDefault();
+          e.stopPropagation(); // niet naar Lenis op window, dus de pagina scrolt niet mee
+          zoomAround(svgPoint(e.clientX, e.clientY), e.clientX, e.clientY, w);
+        }, { passive: false });
+        // Knijpen met twee vingers: zoomen rond het midden tussen de vingers, en meeschuiven met dat midden
+        function two(e) {
+          var a = e.touches[0], b = e.touches[1];
+          return { x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2, d: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) };
+        }
+        svg.addEventListener('touchstart', function (e) {
+          // Beide vingers op de kaart (targetTouches telt alleen vingers op hetzelfde land)
+          if (e.touches.length !== 2 || ![].every.call(e.touches, function (t) { return svg.contains(t.target); })) return;
+          var m = two(e);
+          pinch = { d: m.d, w: view[2], p: svgPoint(m.x, m.y) };
+          drag = null;
+          dragged = true; // na het knijpen geen klik op een land
+          box.removeAttribute('data-f-dragging');
+        }, { passive: true });
+        svg.addEventListener('touchmove', function (e) {
+          if (!pinch || e.touches.length !== 2) return;
+          if (!e.cancelable) { pinch = null; return; } // de browser scrolt of zoomt al zelf
+          e.preventDefault();
+          var m = two(e);
+          zoomAround(pinch.p, m.x, m.y, Math.min(world[2], Math.max(MAX_IN, pinch.w * pinch.d / m.d)));
+        }, { passive: false });
+        svg.addEventListener('touchend', function (e) { if (e.touches.length < 2) pinch = null; });
+        svg.addEventListener('touchcancel', function () { pinch = null; });
+        svg.addEventListener('gesturestart', function (e) { e.preventDefault(); }); // Safari: de pagina zoomt niet mee
         svg.addEventListener('click', function (e) {
           var el = e.target.closest('[data-f-available]');
           if (dragged || !el || !select) return;
@@ -188,7 +218,14 @@
         });
         svg.addEventListener('pointerover', function (e) { showTip(e.target.closest('[data-f-available]') || selected()); });
         svg.addEventListener('pointerleave', function () { showTip(selected()); });
-        window.addEventListener('resize', function () { if (state.step === 1) zoomTo(target, true); });
+        // Alleen bij een andere breedte opnieuw uitsnijden: op mobiel geeft de adresbalk ook resize, en dan blijft je eigen uitsnede staan
+        var boxW = box.getBoundingClientRect().width;
+        window.addEventListener('resize', function () {
+          var w = box.getBoundingClientRect().width;
+          if (state.step !== 1 || w === boxW) return;
+          boxW = w;
+          zoomTo(target, true);
+        });
         paint(true);
       }).catch(noMap);
     }
@@ -211,10 +248,29 @@
       var r = svg.getBoundingClientRect();
       if (!el || !r.width || !r.height) return world;
       var b = mainBox(el), a = r.width / r.height;
-      var w = Math.min(world[2], Math.max(r.width * Math.max(b.width, b.height) / Math.max(40, r.width / 12), b.width * 2.5, b.height * 2.5 * a));
+      var w = Math.min(world[2], Math.max(MAX_IN, r.width * Math.max(b.width, b.height) / Math.max(40, r.width / 12), b.width * 2.5, b.height * 2.5 * a));
       var h = w / a, x = b.x + b.width / 2 - w / 2, y = b.y + b.height / 2 - h / 2;
-      return [Math.min(Math.max(x, world[0]), world[0] + world[2] - w),
-        h > world[3] ? world[1] + (world[3] - h) / 2 : Math.min(Math.max(y, world[1]), world[1] + world[3] - h), w, h];
+      return fit([x, y, w, h]);
+    }
+    // Uitsnede binnen de wereld; is hij hoger dan de wereld, dan verticaal in het midden
+    function fit(v) {
+      return [Math.min(Math.max(v[0], world[0]), world[0] + world[2] - v[2]),
+        v[3] > world[3] ? world[1] + (world[3] - v[3]) / 2 : Math.min(Math.max(v[1], world[1]), world[1] + world[3] - v[3]), v[2], v[3]];
+    }
+    // Uitsnede van slepen, wiel en knijpen: binnen de wereld, helemaal uitgezoomd is de hele wereld (knop en masker weg)
+    function place(v) {
+      var z = v[2] < world[2] - 0.01;
+      cancelAnimationFrame(anim);
+      setView(z ? fit(v) : world);
+      out.hidden = !z;
+      if (z) box.setAttribute('data-f-zoomed', '');
+      else box.removeAttribute('data-f-zoomed');
+    }
+    function svgPoint(x, y) { return new DOMPoint(x, y).matrixTransform(svg.getScreenCTM().inverse()); }
+    // Uitsnede met breedte w waarin svg-punt p onder schermpunt (x, y) ligt
+    function zoomAround(p, x, y, w) {
+      var r = svg.getBoundingClientRect(), t = w / r.width;
+      place([p.x - (x - r.left) * t, p.y - (y - r.top) * t, w, r.height * t]);
     }
     function setView(v) {
       view = v;
