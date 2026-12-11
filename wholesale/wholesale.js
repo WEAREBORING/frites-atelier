@@ -1,4 +1,4 @@
-/* Frites Atelier wholesale.js v1.3.0: flow van de sample box op wholesale-nieuw (kaart, stappen, partners, verborgen velden).
+/* Frites Atelier wholesale.js v1.4.0: flow van de sample box op wholesale-nieuw (kaart, stappen, partners, verborgen velden).
    Bron: wholesale/wholesale.js in WEAREBORING/frites-atelier; world.svg staat ernaast. Leest alleen data-f-*-attributen,
    geen classnamen. Uitleg per hook: docs/code.md in de projectmap. */
 (function () {
@@ -38,8 +38,12 @@
     // Geen scroll anchoring: de introtekst verdwijnt boven beeld en Chrome schoof de pagina dan 72 px mee tijdens het scrollen.
     // Geen focusrand op de kop die het script focust (geen knop; de schermlezer leest hem wel voor)
     var css = document.createElement('style');
+    // Kaart: lijndikte uit het script (groeit niet mee met de zoom); ingezoomd vervaagt het land aan de randen van het kaartvlak
+    var fade = 'linear-gradient(90deg,transparent,#000 5%,#000 95%,transparent),linear-gradient(transparent,#000 8%,#000 92%,transparent)';
     css.textContent = '[data-f-flow] [hidden],[data-f-flow-intro][hidden]{display:none!important}html{overflow-anchor:none}' +
-      '[data-f-flow] h3[tabindex="-1"]:focus{outline:none}';
+      '[data-f-flow] h3[tabindex="-1"]:focus{outline:none}' +
+      '[data-f-map] [data-f-world] path,[data-f-map] [data-f-world] circle{stroke-width:var(--f-stroke,.6px)}' +
+      '[data-f-map][data-f-zoomed] svg{-webkit-mask:' + fade + ';-webkit-mask-composite:source-in;mask:' + fade + ';mask-composite:intersect}';
     document.head.appendChild(css);
 
     var section = flow.closest('section') || flow;
@@ -97,20 +101,22 @@
       });
       var pre = byIso[(q.get('country') || '').toUpperCase()];
       if (pre) select.value = pre.name;
-      select.addEventListener('change', paint);
+      select.addEventListener('change', function () { paint(); });
     }
     function current() {
       var o = select && select.options[select.selectedIndex];
       return (o && byIso[o.getAttribute('data-iso')]) || null;
     }
 
-    /* 3. Kaart: world.svg naast dit script, landen uit de CMS beschikbaar, gekozen land goud, tooltip boven het land */
-    var box = $('[data-f-map]', flow), svg = null, tip = null;
+    /* 3. Kaart: world.svg naast dit script, landen uit de CMS beschikbaar, gekozen land goud, tooltip boven het land,
+       inzoomen op het gekozen land zodat de buren groot genoeg zijn om aan te klikken */
+    var box = $('[data-f-map]', flow), svg = null, tip = null, shown = null, out = null, dots = [], world = null, view = null, target = null, anim = 0;
     if (box && MAP_URL) {
       fetch(MAP_URL).then(function (r) { return r.ok ? r.text() : ''; }).then(function (text) {
         if (!/^\s*<svg/.test(text)) return noMap();
         box.innerHTML = text;
         svg = $('svg', box);
+        view = world = attr(svg, 'viewBox').split(/[\s,]+/).map(Number);
         countries.forEach(function (c) {
           var els = $$('[data-iso="' + c.iso + '"]', svg);
           els.forEach(function (el) { el.setAttribute('data-f-available', ''); });
@@ -129,6 +135,20 @@
           'padding:.6em 1.2em;border-radius:999px;background:var(--color--gold-100);color:var(--color--brand);' +
           'font-family:inherit;font-size:.625rem;font-weight:700;line-height:1;letter-spacing:.08em;text-transform:uppercase';
         box.appendChild(tip);
+        dots = $$('circle', svg).map(function (c) { return [c, +c.getAttribute('r')]; });
+        // Uitzoomknop rechtsonder (de tooltip staat boven het land): alleen zichtbaar als de kaart ingezoomd is (outline-knop, typografie van de tooltip)
+        out = document.createElement('button');
+        out.type = 'button';
+        out.hidden = true;
+        out.textContent = 'Zoom out';
+        out.style.cssText = 'position:absolute;right:0;bottom:0;z-index:3;cursor:pointer;padding:1em 1.6em;border:1px solid rgba(250,243,228,.2);' +
+          'border-radius:999px;background:var(--color--brand);color:var(--color--neutral-100);' +
+          'font-family:inherit;font-size:.625rem;font-weight:700;line-height:1;letter-spacing:.08em;text-transform:uppercase';
+        out.addEventListener('click', function () {
+          zoomTo(null);
+          if (select) select.focus({ preventScroll: true }); // de knop verdwijnt; focus niet naar de body
+        });
+        box.appendChild(out);
         svg.addEventListener('click', function (e) {
           var el = e.target.closest('[data-f-available]');
           if (!el || !select) return;
@@ -137,21 +157,74 @@
         });
         svg.addEventListener('pointerover', function (e) { showTip(e.target.closest('[data-f-available]') || selected()); });
         svg.addEventListener('pointerleave', function () { showTip(selected()); });
-        window.addEventListener('resize', function () { if (state.step === 1) showTip(selected()); });
-        paint();
+        window.addEventListener('resize', function () { if (state.step === 1) zoomTo(target, true); });
+        paint(true);
       }).catch(noMap);
+    }
+    // Land in stukken (data-tip): alleen het grootste stuk, anders zoomt Frankrijk ook naar Frans-Guyana
+    function mainBox(el) {
+      if (!el.hasAttribute('data-tip')) return el.getBBox();
+      var tmp = document.createElementNS(SVG_NS, 'path'), best = null;
+      svg.appendChild(tmp);
+      attr(el, 'd').split(/(?=M)/).forEach(function (d) {
+        tmp.setAttribute('d', d);
+        var b = tmp.getBBox();
+        if (!best || b.width * b.height > best.width * best.height) best = { x: b.x, y: b.y, width: b.width, height: b.height };
+      });
+      svg.removeChild(tmp);
+      return best;
+    }
+    // Uitsnede (viewBox) rond een land: het land ongeveer 1/12 van de kaartbreedte (minstens 40 px), met minstens 2,5 keer
+    // zijn eigen maat eromheen, binnen de wereld. Geen land of geen kaartvlak: de hele wereld.
+    function frame(el) {
+      var r = svg.getBoundingClientRect();
+      if (!el || !r.width || !r.height) return world;
+      var b = mainBox(el), a = r.width / r.height;
+      var w = Math.min(world[2], Math.max(r.width * Math.max(b.width, b.height) / Math.max(40, r.width / 12), b.width * 2.5, b.height * 2.5 * a));
+      var h = w / a, x = b.x + b.width / 2 - w / 2, y = b.y + b.height / 2 - h / 2;
+      return [Math.min(Math.max(x, world[0]), world[0] + world[2] - w),
+        h > world[3] ? world[1] + (world[3] - h) / 2 : Math.min(Math.max(y, world[1]), world[1] + world[3] - h), w, h];
+    }
+    function setView(v) {
+      view = v;
+      svg.setAttribute('viewBox', v.join(' '));
+      // Lijnen groeien mee tot 1 px op het scherm; rondjes (kleine landen, raakvlakken) blijven even groot op het scherm
+      var px = svg.getBoundingClientRect().width, k = px / v[2];
+      svg.style.setProperty('--f-stroke', Math.max(0.6 * px / world[2], Math.min(1, 0.6 * k)) / k + 'px');
+      dots.forEach(function (d) { d[0].setAttribute('r', d[1] * v[2] / world[2]); });
+      showTip(shown);
+    }
+    function zoomTo(el, now) {
+      if (!svg) return;
+      var from = view, to = frame(el), t0 = performance.now(), zoomed = to.join() !== world.join(); // een heel groot land past niet ingezoomd
+      target = el;
+      cancelAnimationFrame(anim);
+      if (out) out.hidden = !zoomed;
+      if (zoomed) box.setAttribute('data-f-zoomed', '');
+      function end() { if (!zoomed) box.removeAttribute('data-f-zoomed'); }
+      if (now || reduce.matches || to.join() === from.join()) { setView(to); end(); return; }
+      (function step() {
+        var t = Math.min((performance.now() - t0) / 900, 1), e = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(2 - 2 * t, 3) / 2;
+        // Breedte geometrisch (de zoom voelt overal even snel), positie mee, zodat er rond één vast punt gezoomd wordt
+        var w = from[2] * Math.pow(to[2] / from[2], e), p = from[2] === to[2] ? e : (from[2] - w) / (from[2] - to[2]);
+        setView(from.map(function (a, i) { return a + (to[i] - a) * p; }));
+        if (t < 1) anim = requestAnimationFrame(step);
+        else end();
+      })();
     }
     // Kaart laadt niet: kaartvlak en legenda weg, de select werkt gewoon
     function noMap() { box.hidden = true; if (legend) legend.hidden = true; }
     function selected() { return svg && $('[data-f-selected]', svg); }
-    function paint() {
+    function paint(now) {
       if (!svg) return;
       var c = current(), el = c && $('[data-iso="' + c.iso + '"]', svg);
       $$('[data-f-selected]', svg).forEach(function (s) { s.removeAttribute('data-f-selected'); });
       if (el) el.setAttribute('data-f-selected', '');
       showTip(el);
+      zoomTo(el, now);
     }
     function showTip(el) {
+      shown = el;
       if (!tip) return;
       var m = el && el.getScreenCTM();
       if (!m) { tip.style.opacity = 0; return; }
