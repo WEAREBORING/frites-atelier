@@ -42,7 +42,7 @@ Code die maar op één pagina hoort, staat in een eigen map met een eigen tag (`
 
 | Map | Pagina | Tag | In Webflow |
 |---|---|---|---|
-| `wholesale/` | `/wholesale-nieuw` (later `/wholesale`) | `wholesale-v1.6.0` | een kort terugvalscript en daarna `<script src="https://cdn.jsdelivr.net/gh/WEAREBORING/frites-atelier@wholesale-v1.6.0/wholesale/wholesale.min.js" data-mapbox-token="pk..." defer></script>` (de publieke Mapbox-sleutel staat alleen in Webflow, niet in deze repo) |
+| `wholesale/` | `/wholesale-nieuw` (later `/wholesale`) | `wholesale-v1.6.1` | een kort terugvalscript en daarna `<script src="https://cdn.jsdelivr.net/gh/WEAREBORING/frites-atelier@wholesale-v1.6.1/wholesale/wholesale.min.js" data-mapbox-token="pk..." defer></script>` (de publieke Mapbox-sleutel staat alleen in Webflow, niet in deze repo) |
 
 `wholesale/wholesale.js` is de flow van de sample box (kaart, stappen, partners, verborgen velden); `wholesale/world.svg` is de kaart, gemaakt met `wholesale/tools/build-map.mjs`. Het terugvalscript in de footer-code (vóór de script-tag) zet na 4 seconden `data-f-fallback` op de flow als `wholesale.js` dan nog niet klaar is; de CSS in Webflow toont dan het formulier voor het salesteam. Uitleg per attribuut staat in de projectrepo (`docs/code.md`). Uitbrengen zoals hierboven, maar met een `wholesale-vX.Y.Z`-tag en de link in de footer-code van de pagina.
 

@@ -1,4 +1,4 @@
-/* Frites Atelier wholesale.js v1.6.0: flow van de sample box op wholesale-nieuw (kaart, stappen, partners, verborgen velden).
+/* Frites Atelier wholesale.js v1.6.1: flow van de sample box op wholesale-nieuw (kaart, stappen, partners, verborgen velden).
    Bron: wholesale/wholesale.js in WEAREBORING/frites-atelier; world.svg staat ernaast. Leest alleen data-f-*-attributen,
    geen classnamen. Uitleg per hook: docs/code.md in de projectmap. */
 (function () {
@@ -47,10 +47,10 @@
       'cursor:grab;touch-action:none;-webkit-user-select:none;user-select:none}' + // ingezoomd: slepen, ook met een vinger
       '[data-f-map][data-f-dragging] [data-f-world],[data-f-map][data-f-dragging] [data-f-world] *{cursor:grabbing}';
     document.head.appendChild(css);
-    // Next-knop zonder de inschuif-animatie van de site ([data-element-fade-reveal] zit vast in het component button light;
-    // die code in de site-footer draait vóór dit script en zet de knop op y 100% en opacity 0 tot hij in beeld scrolt)
-    var nextBtn = $('[data-f-next] [data-element-fade-reveal]', flow);
-    if (nextBtn && window.gsap) { window.gsap.killTweensOf(nextBtn); window.gsap.set(nextBtn, { y: 0, opacity: 1 }); }
+    // Knoppen in de flow zonder de inschuif-animatie van de site ([data-element-fade-reveal] zit vast in het component button light;
+    // die code in de site-footer draait vóór dit script en zet ze op y 100% en opacity 0 tot ze in beeld scrollen)
+    var reveals = $$('[data-element-fade-reveal]', flow);
+    if (reveals.length && window.gsap) { window.gsap.killTweensOf(reveals); window.gsap.set(reveals, { y: 0, opacity: 1 }); }
 
     var section = flow.closest('section') || flow;
     var bar = $('[data-f-stepper]') || section;
