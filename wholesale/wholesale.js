@@ -1,4 +1,4 @@
-/* Frites Atelier wholesale.js v1.4.0: flow van de sample box op wholesale-nieuw (kaart, stappen, partners, verborgen velden).
+/* Frites Atelier wholesale.js v1.5.0: flow van de sample box op wholesale-nieuw (kaart, stappen, partners, verborgen velden).
    Bron: wholesale/wholesale.js in WEAREBORING/frites-atelier; world.svg staat ernaast. Leest alleen data-f-*-attributen,
    geen classnamen. Uitleg per hook: docs/code.md in de projectmap. */
 (function () {
@@ -43,8 +43,14 @@
     css.textContent = '[data-f-flow] [hidden],[data-f-flow-intro][hidden]{display:none!important}html{overflow-anchor:none}' +
       '[data-f-flow] h3[tabindex="-1"]:focus{outline:none}' +
       '[data-f-map] [data-f-world] path,[data-f-map] [data-f-world] circle{stroke-width:var(--f-stroke,.6px)}' +
-      '[data-f-map][data-f-zoomed] svg{-webkit-mask:' + fade + ';-webkit-mask-composite:source-in;mask:' + fade + ';mask-composite:intersect}';
+      '[data-f-map][data-f-zoomed] svg{-webkit-mask:' + fade + ';-webkit-mask-composite:source-in;mask:' + fade + ';mask-composite:intersect;' +
+      'cursor:grab;touch-action:none;-webkit-user-select:none;user-select:none}' + // ingezoomd: slepen, ook met een vinger
+      '[data-f-map][data-f-dragging] [data-f-world],[data-f-map][data-f-dragging] [data-f-world] *{cursor:grabbing}';
     document.head.appendChild(css);
+    // Next-knop zonder de inschuif-animatie van de site ([data-element-fade-reveal] zit vast in het component button light;
+    // die code in de site-footer draait vóór dit script en zet de knop op y 100% en opacity 0 tot hij in beeld scrolt)
+    var nextBtn = $('[data-f-next] [data-element-fade-reveal]', flow);
+    if (nextBtn && window.gsap) { window.gsap.killTweensOf(nextBtn); window.gsap.set(nextBtn, { y: 0, opacity: 1 }); }
 
     var section = flow.closest('section') || flow;
     var bar = $('[data-f-stepper]') || section;
@@ -149,9 +155,34 @@
           if (select) select.focus({ preventScroll: true }); // de knop verdwijnt; focus niet naar de body
         });
         box.appendChild(out);
+        // Slepen als de kaart ingezoomd is (muis, pen, vinger): pas na 5 px, en een sleep kiest geen land
+        var drag = null, dragged = false;
+        svg.addEventListener('pointerdown', function (e) {
+          dragged = false;
+          if (out.hidden || e.button) return;
+          drag = { id: e.pointerId, x: e.clientX, y: e.clientY, v: view, k: view[2] / svg.getBoundingClientRect().width };
+        });
+        svg.addEventListener('pointermove', function (e) {
+          if (!drag || e.pointerId !== drag.id) return;
+          var dx = e.clientX - drag.x, dy = e.clientY - drag.y, v = drag.v;
+          if (!dragged && Math.abs(dx) + Math.abs(dy) < 5) return;
+          if (!dragged) {
+            dragged = true;
+            cancelAnimationFrame(anim);
+            svg.setPointerCapture(e.pointerId);
+            box.setAttribute('data-f-dragging', '');
+          }
+          // Binnen de wereld blijven; is de uitsnede hoger dan de wereld, dan alleen opzij
+          var x = Math.min(Math.max(v[0] - dx * drag.k, world[0]), world[0] + world[2] - v[2]);
+          var y = v[3] > world[3] ? v[1] : Math.min(Math.max(v[1] - dy * drag.k, world[1]), world[1] + world[3] - v[3]);
+          setView([x, y, v[2], v[3]]);
+        });
+        ['pointerup', 'pointercancel'].forEach(function (t) {
+          svg.addEventListener(t, function () { drag = null; box.removeAttribute('data-f-dragging'); });
+        });
         svg.addEventListener('click', function (e) {
           var el = e.target.closest('[data-f-available]');
-          if (!el || !select) return;
+          if (dragged || !el || !select) return;
           select.value = byIso[el.getAttribute('data-iso')].name;
           paint();
         });
@@ -234,6 +265,8 @@
       var t = attr(el, 'data-tip').split(','), b = t.length === 2 ? null : el.getBBox();
       var p = new DOMPoint(b ? b.x + b.width / 2 : +t[0], b ? b.y : +t[1]).matrixTransform(m);
       var r = box.getBoundingClientRect(), half = tip.offsetWidth / 2;
+      // Land buiten beeld gesleept: geen tooltip
+      if (p.x < r.left || p.x > r.right || p.y < r.top || p.y > r.bottom) { tip.style.opacity = 0; return; }
       tip.style.transform = 'translate(' + (Math.min(Math.max(p.x - r.left, half), r.width - half) - half) + 'px,' + (p.y - r.top - tip.offsetHeight - 6) + 'px)';
       tip.style.opacity = 1;
     }
