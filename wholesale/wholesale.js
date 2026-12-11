@@ -1,4 +1,4 @@
-/* Frites Atelier wholesale.js v1.6.1: flow van de sample box op wholesale-nieuw (kaart, stappen, partners, verborgen velden).
+/* Frites Atelier wholesale.js v1.7.0: flow van de sample box op wholesale-nieuw (kaart, stappen, partners, verborgen velden).
    Bron: wholesale/wholesale.js in WEAREBORING/frites-atelier; world.svg staat ernaast. Leest alleen data-f-*-attributen,
    geen classnamen. Uitleg per hook: docs/code.md in de projectmap. */
 (function () {
@@ -177,14 +177,30 @@
         ['pointerup', 'pointercancel'].forEach(function (t) {
           svg.addEventListener(t, function () { drag = null; box.removeAttribute('data-f-dragging'); });
         });
-        // Scrollwiel (en knijpen op een trackpad: wiel met ctrl) zoomt rond de muis. Op de grens (hele wereld of maximaal
-        // ingezoomd) gaat het wiel door naar de pagina, zodat je niet vast komt te zitten.
+        // Gewoon scrollen scrolt de pagina (je wilt er vaak gewoon langs); zoomen met ⌘ of Ctrl + scroll, of knijpen op een
+        // trackpad (komt als wiel met ctrl). Zonder toets kort een uitleg midden op de kaart.
+        var hint = document.createElement('div'), hintT = 0;
+        hint.setAttribute('aria-hidden', 'true');
+        hint.textContent = 'Hold ' + (/Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? '⌘' : 'Ctrl') + ' and scroll to zoom';
+        hint.style.cssText = 'position:absolute;left:50%;top:50%;z-index:3;transform:translate(-50%,-50%);pointer-events:none;white-space:nowrap;' +
+          'opacity:0;transition:opacity .3s;padding:1em 1.6em;border:1px solid rgba(250,243,228,.2);border-radius:999px;' +
+          'background:var(--color--brand);color:var(--color--neutral-100);' +
+          'font-family:inherit;font-size:.625rem;font-weight:700;line-height:1;letter-spacing:.08em;text-transform:uppercase';
+        box.appendChild(hint);
         svg.addEventListener('wheel', function (e) {
-          var d = e.deltaY * (e.deltaMode ? 16 : 1), w = Math.min(world[2], Math.max(MAX_IN, view[2] * Math.exp(d * (e.ctrlKey ? 0.01 : 0.002))));
-          if (!d || Math.abs(w - view[2]) < 0.01) return;
-          e.preventDefault();
-          e.stopPropagation(); // niet naar Lenis op window, dus de pagina scrolt niet mee
-          zoomAround(svgPoint(e.clientX, e.clientY), e.clientX, e.clientY, w);
+          var d = e.deltaY * (e.deltaMode ? 16 : 1);
+          if (!d) return;
+          if (!e.ctrlKey && !e.metaKey) {
+            hint.style.opacity = 1;
+            clearTimeout(hintT);
+            hintT = setTimeout(function () { hint.style.opacity = 0; }, 1200);
+            return;
+          }
+          // Kleine stappen (trackpad) sneller dan wielklikken (ongeveer 100 per klik: 1,2 keer)
+          var w = Math.min(world[2], Math.max(MAX_IN, view[2] * Math.exp(d * (Math.abs(d) < 40 ? 0.01 : 0.002))));
+          e.preventDefault(); // ook op de grens: met ctrl zoomt de browser anders de hele pagina
+          e.stopPropagation(); // niet naar Lenis op window
+          if (Math.abs(w - view[2]) >= 0.01) zoomAround(svgPoint(e.clientX, e.clientY), e.clientX, e.clientY, w);
         }, { passive: false });
         // Knijpen met twee vingers: zoomen rond het midden tussen de vingers, en meeschuiven met dat midden
         function two(e) {
